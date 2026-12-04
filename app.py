@@ -3,6 +3,10 @@ from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 
+@app.route("/")
+def home():
+    return "¡Hola! El servidor tryme-assist está funcionando correctamente."
+
 @app.route('/health', methods=['GET'])
 def health_check():
     return jsonify({"status": "ok"}), 200
@@ -35,6 +39,7 @@ def verify_circuit():
         return jsonify({"status": "error", "message": "Timeout"}), 504
     finally:
         if os.path.exists(temp_file_path): os.remove(temp_file_path)
+
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000)
