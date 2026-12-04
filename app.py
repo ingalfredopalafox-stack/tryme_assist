@@ -17,18 +17,24 @@ def verify_circuit():
     if not data or 'netlist' not in data:
         return jsonify({"status": "error", "message": "No netlist provided"}), 400
 
-    netlist_content = data['netlist']
+    netlist_content = data['netlist'].strip()
+    
+    # Añadir .op si no hay directiva de análisis
+    if not re.search(r'\.(op|print|tran|ac|dc)\b', netlist_content, re.IGNORECASE):
+        netlist_content += '\n.op'
+    
+    if not netlist_content.lower().endswith('.end'):
+        netlist_content += '\n.end'
+
     with tempfile.NamedTemporaryFile(mode='w', suffix='.cir', delete=False) as f:
-        # ⚠️ IMPORTANTE: ngspice trata la primera línea como título.
-        # Añadimos una línea de título para que el netlist se parsee correctamente.
+        # ngspice trata la primera línea como título
         f.write("Tryme-Assist Circuit\n")
         f.write(netlist_content)
-        if not netlist_content.strip().lower().endswith('.end'):
-            f.write('\n.end\n')
         temp_file_path = f.name
 
     try:
         result = subprocess.run(['ngspice', '-b', temp_file_path], capture_output=True, text=True, timeout=15)
+        
         if result.returncode != 0:
             return jsonify({
                 "status": "error",
@@ -38,9 +44,25 @@ def verify_circuit():
                 "stdout": result.stdout
             }), 500
 
-        match = re.search(r'(v\([^)]+\)|i\([^)]+\))\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)', result.stdout)
+        # 1. Buscar formato .op: "V(2)   6.000000e+00" o "v(2) = 6.0"
+        match = re.search(r'[vV]\(([^)]+)\)\s*[=:]?\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)', result.stdout)
+        
+        # 2. Si no se encuentra, buscar en formato tabla (.print)
+        if not match:
+            lines = result.stdout.split('\n')
+            for i, line in enumerate(lines):
+                if re.search(r'[vV]\([^)]+\)', line):
+                    # Es un encabezado, buscar en la siguiente línea
+                    if i + 1 < len(lines):
+                        nums = re.findall(r'([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)', lines[i+1])
+                        if nums:
+                            match = re.search(r'([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)', nums[-1])
+                            break
+        
         if match:
-            return jsonify({"status": "success", "spice_value": float(match.group(2)), "simulation_raw": result.stdout}), 200
+            # El grupo 2 es el valor en el primer formato, grupo 1 en el segundo
+            value = float(match.group(2)) if match.lastindex and match.lastindex >= 2 else float(match.group(1))
+            return jsonify({"status": "success", "spice_value": value, "simulation_raw": result.stdout}), 200
         else:
             return jsonify({"status": "success", "spice_value": None, "simulation_raw": result.stdout}), 200
 
