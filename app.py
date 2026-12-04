@@ -19,6 +19,9 @@ def verify_circuit():
 
     netlist_content = data['netlist']
     with tempfile.NamedTemporaryFile(mode='w', suffix='.cir', delete=False) as f:
+        # ⚠️ IMPORTANTE: ngspice trata la primera línea como título.
+        # Añadimos una línea de título para que el netlist se parsee correctamente.
+        f.write("Tryme-Assist Circuit\n")
         f.write(netlist_content)
         if not netlist_content.strip().lower().endswith('.end'):
             f.write('\n.end\n')
@@ -27,7 +30,13 @@ def verify_circuit():
     try:
         result = subprocess.run(['ngspice', '-b', temp_file_path], capture_output=True, text=True, timeout=15)
         if result.returncode != 0:
-            return jsonify({"status": "error", "message": "SPICE Error"}), 500
+            return jsonify({
+                "status": "error",
+                "message": "SPICE Error",
+                "returncode": result.returncode,
+                "stderr": result.stderr,
+                "stdout": result.stdout
+            }), 500
 
         match = re.search(r'(v\([^)]+\)|i\([^)]+\))\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)', result.stdout)
         if match:
@@ -35,11 +44,14 @@ def verify_circuit():
         else:
             return jsonify({"status": "success", "spice_value": None, "simulation_raw": result.stdout}), 200
 
+    except FileNotFoundError:
+        return jsonify({"status": "error", "message": "ngspice no está instalado en el servidor"}), 500
     except subprocess.TimeoutExpired:
         return jsonify({"status": "error", "message": "Timeout"}), 504
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
     finally:
         if os.path.exists(temp_file_path): os.remove(temp_file_path)
-
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000)
